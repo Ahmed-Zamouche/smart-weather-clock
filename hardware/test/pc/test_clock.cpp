@@ -42,7 +42,7 @@ void defaultsAndLanguage() {
   check(deserializeJson(input, R"({"lang":"invalid"})") == DeserializationError::Ok, "parse invalid language");
   Settings settings;
   settings::fromJson(input.as<JsonVariantConst>(), settings);
-  check(settings.lang == Lang::Ko, "invalid language uses Korean default");
+  check(settings.lang == Lang::En, "invalid language uses English default");
   check(settings.tz == "KST-9", "missing timezone uses default");
   check(settings.brightness == 80, "missing brightness uses default");
 }

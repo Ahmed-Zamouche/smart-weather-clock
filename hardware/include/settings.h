@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 // Language of the web pages and the clock screen.
-enum class Lang : uint8_t { En, Ko };
+enum class Lang : uint8_t { En, Sv };
 constexpr uint8_t LANG_COUNT = 2;
 
 struct Settings {
@@ -10,7 +10,14 @@ struct Settings {
   String apPass;
   String tz = "KST-9";
   uint8_t brightness = 80;
-  Lang lang = Lang::Ko;
+  Lang lang = Lang::En;
+  bool weatherEnabled = true;
+  String weatherCity = "Stockholm";
+  float weatherLat = 59.3293f;
+  float weatherLon = 18.0686f;
+  bool weatherFahrenheit = false;
+  uint16_t clockSec = 15;
+  uint16_t slideSec = 10;
 };
 
 namespace settings {

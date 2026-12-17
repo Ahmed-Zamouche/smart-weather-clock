@@ -1,5 +1,7 @@
 #include "web_pages.h"
 
+#include "media.h"
+
 namespace web {
 namespace {
 
@@ -87,13 +89,13 @@ void statusTable(Html &out, const DeviceStatus &dev) {
 }
 
 void langField(Html &out, Lang selected) {
-  out += F("<fieldset><legend>Language / 언어</legend><small>");
+  out += F("<fieldset><legend>Language / Språk</legend><small>");
   out += Txt::LangHelp;
   out += F("</small><select name=lang>");
   option(out, settings::langName(Lang::En), selected == Lang::En);
   out += F("English</option>");
-  option(out, settings::langName(Lang::Ko), selected == Lang::Ko);
-  out += F("한국어</option></select></fieldset>");
+  option(out, settings::langName(Lang::Sv), selected == Lang::Sv);
+  out += F("Svenska</option></select></fieldset>");
 }
 
 void clockFields(Html &out, const Settings &s) {
@@ -107,7 +109,50 @@ void clockFields(Html &out, const Settings &s) {
   label(out, Txt::BrightLabel, Txt::BrightHelp);
   out += F("<input name=brightness type=number min=0 max=100 value=");
   out += s.brightness;
+  out += F("><label>");
+  out += Txt::ClockSecLabel;
+  out += F("</label><input name=clock_sec type=number min=3 max=3600 value=");
+  out += s.clockSec;
+  out += F("><label>");
+  out += Txt::SlideSecLabel;
+  out += F("</label><input name=slide_sec type=number min=0 max=3600 value=");
+  out += s.slideSec;
   out += F("></fieldset>");
+}
+
+void weatherFields(Html &out, const Settings &s) {
+  out += F("<fieldset><legend>");
+  out += Txt::WeatherLegend;
+  out += F("</legend><label>");
+  out += Txt::WeatherEnableLabel;
+  out += F("</label><select name=weather_enabled>");
+  option(out, "1", s.weatherEnabled);
+  out += Txt::WeatherOn;
+  out += F("</option>");
+  option(out, "0", !s.weatherEnabled);
+  out += Txt::WeatherOff;
+  out += F("</option></select>");
+  label(out, Txt::WeatherCityLabel, Txt::WeatherCityHelp);
+  out += F("<input name=weather_city maxlength=24 value='");
+  out.escaped(s.weatherCity);
+  out += F("'><label>");
+  out += Txt::WeatherLatLabel;
+  out += F("</label><input name=weather_lat type=number step=any min=-90 max=90 value='");
+  char num[16];
+  snprintf(num, sizeof(num), "%.4f", static_cast<double>(s.weatherLat));
+  out += num;
+  out += F("'><label>");
+  out += Txt::WeatherLonLabel;
+  out += F("</label><input name=weather_lon type=number step=any min=-180 max=180 value='");
+  snprintf(num, sizeof(num), "%.4f", static_cast<double>(s.weatherLon));
+  out += num;
+  out += F("'><label>");
+  out += Txt::WeatherUnitLabel;
+  out += F("</label><select name=weather_unit>");
+  option(out, "c", !s.weatherFahrenheit);
+  out += F("°C</option>");
+  option(out, "f", s.weatherFahrenheit);
+  out += F("°F</option></select></fieldset>");
 }
 
 void passwordFields(Html &out) {
@@ -219,6 +264,48 @@ void Html::escaped(const char *s) {
   spill();
 }
 
+void mediaSection(Html &out, const String &csrf) {
+  size_t used = 0, total = 0;
+  media::fsInfo(used, total);
+  out += F("<fieldset><legend>");
+  out += Txt::MediaLegend;
+  out += F("</legend><small>");
+  out += Txt::MediaUploadHelp;
+  out += F(" (");
+  out += static_cast<unsigned long>(used / 1024);
+  out += '/';
+  out += static_cast<unsigned long>(total / 1024);
+  out += F(" KB)</small><form method=post action='/media/upload?csrf=");
+  out.escaped(csrf);
+  out += F("' enctype=multipart/form-data><input name=file type=file accept=.simg required><button>");
+  out += Txt::MediaUploadBtn;
+  out += F("</button></form>");
+  const size_t n = media::count();
+  if (!n) {
+    out += F("<p><small>");
+    out += Txt::MediaEmpty;
+    out += F("</small></p>");
+  } else {
+    out += F("<table>");
+    for (size_t i = 0; i < n; i++) {
+      const String name = media::nameAt(i);
+      out += F("<tr><td>");
+      out.escaped(name);
+      out += F(" (");
+      out += static_cast<unsigned long>((media::sizeAt(i) + 512) / 1024);
+      out += F(" KB)</td><td><form method=post action=/media/delete>");
+      csrfField(out, csrf);
+      out += F("<input type=hidden name=name value='");
+      out.escaped(name);
+      out += F("'><button class=warn>");
+      out += Txt::MediaDeleteBtn;
+      out += F("</button></form></td></tr>");
+    }
+    out += F("</table>");
+  }
+  out += F("</fieldset>");
+}
+
 void adminPage(Html &out, const Settings &s, const DeviceStatus &dev, const String &csrf) {
   head(out);
   statusTable(out, dev);
@@ -226,10 +313,12 @@ void adminPage(Html &out, const Settings &s, const DeviceStatus &dev, const Stri
   csrfField(out, csrf);
   langField(out, s.lang);
   clockFields(out, s);
+  weatherFields(out, s);
   passwordFields(out);
   out += F("<button>");
   out += Txt::Save;
   out += F("</button></form>");
+  mediaSection(out, csrf);
   maintenance(out, csrf);
   tail(out);
 }

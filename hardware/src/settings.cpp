@@ -57,6 +57,10 @@ bool begin(Settings &s) {
   }
   if (!validTz(s.tz)) s.tz = "KST-9";
   if (s.brightness > 100) s.brightness = 100;
+  if (!(s.weatherLat >= -90.0f && s.weatherLat <= 90.0f)) s.weatherLat = 59.3293f;
+  if (!(s.weatherLon >= -180.0f && s.weatherLon <= 180.0f)) s.weatherLon = 18.0686f;
+  if (s.clockSec < 3 || s.clockSec > 3600) s.clockSec = 15;
+  if (s.slideSec > 3600) s.slideSec = 10;
   if (changed && ok) save(s);
   return ok;
 }

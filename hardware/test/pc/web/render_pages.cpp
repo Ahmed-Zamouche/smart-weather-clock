@@ -55,7 +55,7 @@ int32_t rssiAt(int i) { return -48 - 9 * i; }
 void textTable() {
   for (uint8_t i = 0; i < static_cast<uint8_t>(Txt::Count); i++) {
     check(std::strlen(web::text(Lang::En, static_cast<Txt>(i))) > 0, "English entry " + std::to_string(i));
-    check(std::strlen(web::text(Lang::Ko, static_cast<Txt>(i))) > 0, "Korean entry " + std::to_string(i));
+    check(std::strlen(web::text(Lang::Sv, static_cast<Txt>(i))) > 0, "Swedish entry " + std::to_string(i));
   }
 }
 
@@ -64,7 +64,7 @@ void pages(const std::string &dir) {
   s.tz = "UTC0";
   const web::DeviceStatus dev{"home-2.4G", -52, "192.168.0.31", 1794720420, 31544};
   const web::NetworkList nets{3, ssidAt, rssiAt};
-  for (Lang lang : {Lang::En, Lang::Ko}) {
+  for (Lang lang : {Lang::En, Lang::Sv}) {
     s.lang = lang;
     render(dir, "admin", lang, [&](Html &out) { web::adminPage(out, s, dev, "CSRFTOKEN"); });
     check(page.find("name=tz") != std::string::npos, "timezone setting is present");

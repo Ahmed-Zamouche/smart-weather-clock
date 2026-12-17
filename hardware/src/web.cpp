@@ -3,10 +3,12 @@
 #include <DNSServer.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
+#include <LittleFS.h>
 #include <Updater.h>
 #include <WiFiUdp.h>
 
 #include "board.h"
+#include "media.h"
 #include "ui.h"
 #include "web_pages.h"
 
@@ -98,6 +100,36 @@ void handleSave() {
   long bright = server.arg(F("brightness")).toInt();
   if (bright < 0 || bright > 100) fail(Txt::ErrBrightness);
   next.brightness = static_cast<uint8_t>(constrain(bright, 0L, 100L));
+
+  next.weatherEnabled = server.arg(F("weather_enabled")) != F("0");
+  String wCity = server.arg(F("weather_city"));
+  wCity.trim();
+  if (wCity.length() > 24) wCity = wCity.substring(0, 24);
+  next.weatherCity = wCity;
+  if (server.hasArg(F("weather_lat")) && server.hasArg(F("weather_lon"))) {
+    const String latStr = server.arg(F("weather_lat"));
+    const String lonStr = server.arg(F("weather_lon"));
+    char *latEnd = nullptr;
+    char *lonEnd = nullptr;
+    const float lat = strtof(latStr.c_str(), &latEnd);
+    const float lon = strtof(lonStr.c_str(), &lonEnd);
+    if (latEnd == latStr.c_str() || lonEnd == lonStr.c_str() || lat < -90.0f || lat > 90.0f || lon < -180.0f ||
+        lon > 180.0f) {
+      fail(Txt::ErrCoords);
+    } else {
+      next.weatherLat = lat;
+      next.weatherLon = lon;
+    }
+  }
+  next.weatherFahrenheit = server.arg(F("weather_unit")) == F("f");
+  if (server.hasArg(F("clock_sec"))) {
+    long csec = server.arg(F("clock_sec")).toInt();
+    next.clockSec = static_cast<uint16_t>(constrain(csec, 3L, 3600L));
+  }
+  if (server.hasArg(F("slide_sec"))) {
+    long ssec = server.arg(F("slide_sec")).toInt();
+    next.slideSec = static_cast<uint16_t>(constrain(ssec, 0L, 3600L));
+  }
 
   String pass = server.arg(F("admin_pass"));
   bool passChanged = false;
@@ -207,6 +239,49 @@ void handleUpdateDone() {
   ESP.restart();
 }
 
+File mediaUploadFile;
+bool mediaUploadOk = false;
+
+void handleMediaUpload() {
+  HTTPUpload &up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    mediaUploadOk = server.authenticate(ADMIN_USER, app->settings->adminPass.c_str()) && csrfOk();
+    if (!mediaUploadOk) return;
+    media::reset();
+    String path = String(media::DIR_PATH) + "/" + media::sanitizeName(up.filename);
+    mediaUploadFile = LittleFS.open(path, "w");
+    if (!mediaUploadFile) mediaUploadOk = false;
+  } else if (!mediaUploadOk) {
+    return;
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (mediaUploadFile.write(up.buf, up.currentSize) != up.currentSize) {
+      mediaUploadOk = false;
+      mediaUploadFile.close();
+    }
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (mediaUploadFile) mediaUploadFile.close();
+    media::rescan();
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    if (mediaUploadFile) mediaUploadFile.close();
+    mediaUploadOk = false;
+    media::rescan();
+  }
+  yield();
+}
+
+void handleMediaUploadDone() {
+  if (!authed()) return;
+  if (!mediaUploadOk) return sendMessage(500, adminLang(), Txt::ErrFlash, true, true);
+  sendRedirect(F("/"));
+}
+
+void handleMediaDelete() {
+  if (!authed()) return;
+  if (!csrfOk()) return sendMessage(403, adminLang(), Txt::BadToken);
+  media::remove(server.arg(F("name")));
+  sendRedirect(F("/"));
+}
+
 void handleStatusJson() {
   if (!authed()) return;
   String j = F("{\"version\":\"" FW_VERSION "\",\"ip\":\"");
@@ -226,7 +301,7 @@ void handleStatusJson() {
 
 Settings *portalCfg = nullptr;
 const String *portalAp = nullptr;
-Lang portalSavedLang = Lang::Ko;
+Lang portalSavedLang = Lang::En;
 
 void sendPortal(PGM_P message) {
   const NetworkList nets{WiFi.scanComplete(), [](int i) { return WiFi.SSID(i); }, [](int i) { return WiFi.RSSI(i); }};
@@ -313,6 +388,8 @@ void beginAdmin(AppHooks &hooks) {
   server.on(F("/factory-reset"), HTTP_POST, handleFactoryReset);
   server.on(F("/update"), HTTP_GET, handleUpdatePage);
   server.on(F("/update"), HTTP_POST, handleUpdateDone, handleUpdateUpload);
+  server.on(F("/media/upload"), HTTP_POST, handleMediaUploadDone, handleMediaUpload);
+  server.on(F("/media/delete"), HTTP_POST, handleMediaDelete);
   server.on(F("/api/status"), HTTP_GET, handleStatusJson);
   server.onNotFound([] { server.send(404, F("text/plain"), F("Not found")); });
   server.begin();
