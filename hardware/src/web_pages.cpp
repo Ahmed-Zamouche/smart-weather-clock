@@ -19,19 +19,6 @@ const char PAGE_HEAD_2[] PROGMEM =
     "a{color:#7cf}.warn{color:#fa4}</style></head><body>";
 const char PAGE_TAIL[] PROGMEM = "</body></html>";
 
-struct TlsModeOption {
-  TlsMode mode;
-  Txt label;
-};
-const TlsModeOption TLS_MODE_OPTIONS[] = {
-    {TlsMode::Ca, Txt::TlsCa},
-    {TlsMode::Fingerprint, Txt::TlsFingerprint},
-    {TlsMode::Insecure, Txt::TlsInsecure},
-};
-
-const Txt LAYOUT_LABELS[] = {Txt::LayoutA, Txt::LayoutB, Txt::LayoutC, Txt::LayoutD, Txt::LayoutE};
-static_assert(sizeof(LAYOUT_LABELS) / sizeof(LAYOUT_LABELS[0]) == LAYOUT_COUNT, "one label per layout");
-
 void head(Html &out) {
   out += FPSTR(PAGE_HEAD_1);
   out += settings::langName(out.lang());
@@ -40,17 +27,17 @@ void head(Html &out) {
 
 void tail(Html &out) { out += FPSTR(PAGE_TAIL); }
 
-void label(Html &out, Txt text, Txt help) {
+void label(Html &out, Txt title, Txt help) {
   out += F("<label>");
-  out += text;
+  out += title;
   out += F("</label><small>");
   out += help;
   out += F("</small>");
 }
 
-void rowStart(Html &out, Txt key) {
+void rowStart(Html &out, Txt title) {
   out += F("<tr><td>");
-  out += key;
+  out += title;
   out += F("</td><td>");
 }
 
@@ -69,31 +56,9 @@ void csrfField(Html &out, const String &csrf) {
   out += F("'>");
 }
 
-void usageStatus(Html &out, const Settings &s, const UsageState &u, uint32_t nowMs) {
-  if (s.usageUrl.isEmpty()) {
-    out += Txt::UrlNotSet;
-  } else if (u.lastOk && (u.relayStatus == RelayStatus::Stale || u.relayStatus == RelayStatus::Error)) {
-    out += F("<span class=warn>");
-    out += u.relayStatus == RelayStatus::Stale ? Txt::RelayStale : Txt::RelayError;
-    out.escaped(u.relayError);
-    out += F("</span>");
-  } else if (u.lastOk) {
-    out += Txt::StatusOk;
-    out += static_cast<unsigned long>((nowMs - u.lastSuccessMs) / 60000);
-    out += Txt::MinutesAgo;
-  } else if (u.lastAttemptMs) {
-    out += F("<span class=warn>");
-    out += Txt::StatusFailed;
-    out.escaped(u.lastError);
-    out += F("</span>");
-  } else {
-    out += Txt::Pending;
-  }
-}
-
-void statusTable(Html &out, const Settings &s, const UsageState &u, const DeviceStatus &dev) {
+void statusTable(Html &out, const DeviceStatus &dev) {
   char clock[32];
-  if (dev.now > usage::VALID_EPOCH) {
+  if (dev.now > 1700000000) {
     struct tm t;
     localtime_r(&dev.now, &t);
     strftime(clock, sizeof(clock), "%Y-%m-%d %H:%M:%S", &t);
@@ -118,16 +83,9 @@ void statusTable(Html &out, const Settings &s, const UsageState &u, const Device
   rowStart(out, Txt::FreeHeap);
   out += static_cast<unsigned long>(dev.freeHeap);
   rowEnd(out);
-  rowStart(out, Txt::UsageFeed);
-  usageStatus(out, s, u, dev.nowMs);
-  rowEnd(out);
-  rowStart(out, Txt::CertCheck);
-  out += settings::tlsModeName(s.tlsMode);
-  rowEnd(out);
   out += F("</table>");
 }
 
-// Language names stay in their own language so either can be found whatever the page language is.
 void langField(Html &out, Lang selected) {
   out += F("<fieldset><legend>Language / 언어</legend><small>");
   out += Txt::LangHelp;
@@ -138,50 +96,7 @@ void langField(Html &out, Lang selected) {
   out += F("한국어</option></select></fieldset>");
 }
 
-void tokenWarning(Html &out, const Settings &s) {
-  const TokenWarning w = settings::tokenWarning(s);
-  if (w == TokenWarning::None) return;
-  out += F("<p class=warn>");
-  out += w == TokenWarning::NoCertCheck ? Txt::WarnNoCertCheck : Txt::WarnPlaintext;
-  out += F("</p>");
-}
-
-void feedFields(Html &out, const Settings &s) {
-  out += F("<fieldset><legend>");
-  out += Txt::UsageFeed;
-  out += F("</legend>");
-  label(out, Txt::UrlLabel, Txt::UrlHelp);
-  out += F("<input name=usage_url maxlength=200 value='");
-  out.escaped(s.usageUrl);
-  out += F("'>");
-  label(out, Txt::TokenLabel, Txt::TokenHelp);
-  out += F("<input name=usage_token type=password autocomplete=off maxlength=200 placeholder='");
-  out += s.usageToken.length() ? Txt::TokenSet : Txt::TokenNotSet;
-  out += F("'><label><input type=checkbox name=clear_token value=1> ");
-  out += Txt::ClearToken;
-  out += F("</label><small>");
-  out += Txt::ClearTokenHelp;
-  out += F("</small>");
-  label(out, Txt::TlsLabel, Txt::TlsHelp);
-  out += F("<select name=tls_mode>");
-  for (const auto &m : TLS_MODE_OPTIONS) {
-    option(out, settings::tlsModeName(m.mode), m.mode == s.tlsMode);
-    out += m.label;
-    out += F("</option>");
-  }
-  out += F("</select>");
-  tokenWarning(out, s);
-  label(out, Txt::FpLabel, Txt::FpHelp);
-  out += F("<input name=tls_fp maxlength=64 value='");
-  out.escaped(s.tlsFingerprint);
-  out += F("'>");
-  label(out, Txt::RefreshLabel, Txt::RefreshHelp);
-  out += F("<input name=refresh_min type=number min=1 max=1440 value=");
-  out += s.refreshMin;
-  out += F("></fieldset>");
-}
-
-void displayFields(Html &out, const Settings &s) {
+void clockFields(Html &out, const Settings &s) {
   out += F("<fieldset><legend>");
   out += Txt::DisplayLegend;
   out += F("</legend>");
@@ -192,26 +107,6 @@ void displayFields(Html &out, const Settings &s) {
   label(out, Txt::BrightLabel, Txt::BrightHelp);
   out += F("<input name=brightness type=number min=0 max=100 value=");
   out += s.brightness;
-  out += '>';
-  label(out, Txt::LayoutLabel, Txt::LayoutHelp);
-  out += F("<select name=layout>");
-  for (uint8_t i = 0; i < LAYOUT_COUNT; i++) {
-    option(out, settings::layoutName(static_cast<Layout>(i)), static_cast<uint8_t>(s.layout) == i);
-    out += LAYOUT_LABELS[i];
-    out += F("</option>");
-  }
-  out += F("</select>");
-  label(out, Txt::ModeLabel, Txt::ModeHelp);
-  out += F("<select name=layout_mode>");
-  option(out, settings::layoutModeName(LayoutMode::Fixed), s.layoutMode == LayoutMode::Fixed);
-  out += Txt::ModeFixed;
-  out += F("</option>");
-  option(out, settings::layoutModeName(LayoutMode::Cycle), s.layoutMode == LayoutMode::Cycle);
-  out += Txt::ModeCycle;
-  out += F("</option></select>");
-  label(out, Txt::CycleLabel, Txt::CycleHelp);
-  out += F("<input name=cycle_sec type=number min=5 max=300 value=");
-  out += s.cycleSec;
   out += F("></fieldset>");
 }
 
@@ -236,13 +131,13 @@ void maintenance(Html &out, const String &csrf) {
   out += F("</legend><p><a href=/update>");
   out += Txt::FirmwareUpdate;
   out += F("</a></p>");
-  for (const auto &a : actions) {
+  for (const auto &action : actions) {
     out += F("<form method=post action=");
-    out += a.path;
+    out += action.path;
     out += '>';
     csrfField(out, csrf);
     out += F("<button>");
-    out += a.label;
+    out += action.label;
     out += F("</button></form>");
   }
   out += F("</fieldset>");
@@ -294,7 +189,6 @@ Html &Html::operator+=(char c) {
 }
 
 Html &Html::operator+=(int v) { return *this += static_cast<long>(v); }
-
 Html &Html::operator+=(unsigned v) { return *this += static_cast<unsigned long>(v); }
 
 Html &Html::operator+=(long v) {
@@ -325,14 +219,13 @@ void Html::escaped(const char *s) {
   spill();
 }
 
-void adminPage(Html &out, const Settings &s, const UsageState &u, const DeviceStatus &dev, const String &csrf) {
+void adminPage(Html &out, const Settings &s, const DeviceStatus &dev, const String &csrf) {
   head(out);
-  statusTable(out, s, u, dev);
+  statusTable(out, dev);
   out += F("<form method=post action=/save>");
   csrfField(out, csrf);
   langField(out, s.lang);
-  feedFields(out, s);
-  displayFields(out, s);
+  clockFields(out, s);
   passwordFields(out);
   out += F("<button>");
   out += Txt::Save;

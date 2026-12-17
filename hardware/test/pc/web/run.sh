@@ -10,5 +10,5 @@ VERSION="$(sed -n 's/.*-DFW_VERSION=\\"\([^\\]*\)\\".*/\1/p' "$ROOT/platformio.i
 g++ -std=c++17 -Wall -Wextra -O1 -DFW_VERSION="\"$VERSION\"" \
   -I "$ROOT/test/pc" -I "$ROOT/include" -I "$ROOT/.pio/libdeps/smartclock/ArduinoJson/src" \
   "$ROOT/test/pc/web/render_pages.cpp" "$ROOT/src/web_pages.cpp" "$ROOT/src/settings_model.cpp" \
-  "$ROOT/src/usage_model.cpp" "$ROOT/src/i18n.cpp" -o "$BIN"
+  "$ROOT/src/i18n.cpp" -o "$BIN"
 "$BIN" "$OUT_DIR"

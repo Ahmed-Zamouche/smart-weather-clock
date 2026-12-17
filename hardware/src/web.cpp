@@ -17,7 +17,6 @@ const char *ADMIN_USER = "admin";
 const char *REALM = "SmartClock";
 constexpr uint8_t MAX_AUTH_FAILURES = 10;
 constexpr uint32_t LOCKOUT_MS = 60000;
-const char *const RELAY_STATUS_NAMES[] = {"unknown", "ok", "stale", "error"};
 
 ESP8266WebServer server(80);
 AppHooks *app = nullptr;
@@ -77,8 +76,8 @@ bool authed() {
 
 void handleRoot() {
   if (!authed()) return;
-  const DeviceStatus dev{WiFi.SSID(), WiFi.RSSI(), WiFi.localIP().toString(), time(nullptr), ESP.getFreeHeap(), millis()};
-  sendPage(200, adminLang(), [&](Html &out) { adminPage(out, *app->settings, *app->usage, dev, csrf); });
+  const DeviceStatus dev{WiFi.SSID(), WiFi.RSSI(), WiFi.localIP().toString(), time(nullptr), ESP.getFreeHeap()};
+  sendPage(200, adminLang(), [&](Html &out) { adminPage(out, *app->settings, dev, csrf); });
 }
 
 void handleSave() {
@@ -91,41 +90,14 @@ void handleSave() {
   auto fail = [&](Txt id) { err += FPSTR(text(lang, id)); };
   if (!langOk) fail(Txt::ErrLang);
 
-  String url = server.arg(F("usage_url"));
-  url.trim();
-  if (url.length() && !url.startsWith(F("http://")) && !url.startsWith(F("https://"))) fail(Txt::ErrUrl);
-  next.usageUrl = url;
-
-  String token = server.arg(F("usage_token"));
-  token.trim();
-  if (server.arg(F("clear_token")) == "1") next.usageToken = "";
-  else if (token.length()) next.usageToken = token;
-
-  String fp = server.arg(F("tls_fp"));
-  fp.trim();
-  if (!settings::validFingerprint(fp)) fail(Txt::ErrFingerprint);
-  next.tlsFingerprint = fp;
-
-  if (!settings::parseTlsMode(server.arg(F("tls_mode")).c_str(), next.tlsMode)) fail(Txt::ErrTlsMode);
-  else if (next.tlsMode == TlsMode::Fingerprint && fp.isEmpty()) fail(Txt::ErrNeedFingerprint);
-
   String tz = server.arg(F("tz"));
   tz.trim();
   if (!settings::validTz(tz)) fail(Txt::ErrTz);
   next.tz = tz;
 
   long bright = server.arg(F("brightness")).toInt();
-  long refresh = server.arg(F("refresh_min")).toInt();
   if (bright < 0 || bright > 100) fail(Txt::ErrBrightness);
-  if (refresh < 1 || refresh > 1440) fail(Txt::ErrRefresh);
   next.brightness = static_cast<uint8_t>(constrain(bright, 0L, 100L));
-  next.refreshMin = static_cast<uint16_t>(constrain(refresh, 1L, 1440L));
-
-  if (!settings::parseLayout(server.arg(F("layout")).c_str(), next.layout)) fail(Txt::ErrLayout);
-  if (!settings::parseLayoutMode(server.arg(F("layout_mode")).c_str(), next.layoutMode)) fail(Txt::ErrLayoutMode);
-  long cycle = server.arg(F("cycle_sec")).toInt();
-  if (!settings::validCycleSec(cycle)) fail(Txt::ErrCycle);
-  else next.cycleSec = static_cast<uint16_t>(cycle);
 
   String pass = server.arg(F("admin_pass"));
   bool passChanged = false;
@@ -147,7 +119,6 @@ void handleSave() {
     ESP.restart();
   }
   app->applySettings();
-  app->requestFetch();
   sendRedirect(F("/"));
 }
 
@@ -238,7 +209,6 @@ void handleUpdateDone() {
 
 void handleStatusJson() {
   if (!authed()) return;
-  const UsageState &u = *app->usage;
   String j = F("{\"version\":\"" FW_VERSION "\",\"ip\":\"");
   j += WiFi.localIP().toString();
   j += F("\",\"rssi\":");
@@ -247,37 +217,9 @@ void handleStatusJson() {
   j += ESP.getFreeHeap();
   j += F(",\"time\":");
   j += static_cast<long>(time(nullptr));
-  j += F(",\"usage_ok\":");
-  j += u.lastOk ? F("true") : F("false");
-  j += F(",\"relay_status\":\"");
-  j += RELAY_STATUS_NAMES[static_cast<uint8_t>(u.relayStatus)];
-  j += F("\",\"layout\":\"");
-  j += settings::layoutName(app->settings->layout);
-  j += F("\",\"layout_mode\":\"");
-  j += settings::layoutModeName(app->settings->layoutMode);
-  j += F("\",\"cycle_sec\":");
-  j += app->settings->cycleSec;
   j += F(",\"lang\":\"");
   j += settings::langName(app->settings->lang);
-  j += F("\",\"usage_age_s\":");
-  j += u.haveData ? String((millis() - u.lastSuccessMs) / 1000) : String(F("null"));
-  j += F(",\"waiting_for_time\":");
-  j += u.waitingForTime ? F("true") : F("false");
-  j += F(",\"tls_mode\":\"");
-  j += settings::tlsModeName(app->settings->tlsMode);
-  j += F("\",\"tls\":{\"heap_before\":");
-  j += u.tls.heapBefore;
-  j += F(",\"max_block_before\":");
-  j += u.tls.maxBlockBefore;
-  j += F(",\"heap_connected\":");
-  j += u.tls.heapConnected;
-  j += F(",\"heap_after\":");
-  j += u.tls.heapAfter;
-  j += F(",\"mfln\":");
-  j += u.tls.mfln < 0 ? String(F("null")) : String(u.tls.mfln ? F("true") : F("false"));
-  j += F(",\"ssl_error\":");
-  j += u.tls.sslError;
-  j += F("}}");
+  j += F("\"}");
   server.sendHeader(F("Cache-Control"), F("no-store"));
   server.send(200, F("application/json"), j);
 }

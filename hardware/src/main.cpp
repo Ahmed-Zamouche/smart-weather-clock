@@ -5,25 +5,20 @@
 #include <time.h>
 
 #include "board.h"
-#include "layout_cycle.h"
 #include "settings.h"
 #include "ui.h"
-#include "usage.h"
 #include "web.h"
 
 namespace {
 
 constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000;
 constexpr uint32_t PORTAL_RETRY_TIMEOUT_MS = 5 * 60 * 1000;
-constexpr uint32_t FAILED_FETCH_RETRY_MS = 2 * 60 * 1000;
+constexpr time_t VALID_TIME_EPOCH = 1700000000;
 
 Lcd lcd;
 Settings cfg;
-UsageState usageState;
 AppHooks hooks;
-bool fetchRequested = true;
 uint32_t lastUiMs = 0;
-LayoutCycle layoutCycle;
 
 String chipSuffix() {
   char buf[8];
@@ -35,11 +30,7 @@ void applySettings() {
   lcd.setBrightness(cfg.brightness);
   ui::setLang(cfg.lang);
   configTime(cfg.tz.c_str(), "pool.ntp.org", "time.google.com");
-  // Saving restarts the cycle at the chosen design so the change shows at once.
-  layoutCycle.restart(millis());
 }
-
-void requestFetch() { fetchRequested = true; }
 
 bool connectSavedWifi() {
   WiFi.begin();
@@ -65,18 +56,6 @@ void setupOta(const String &hostname) {
   });
   ArduinoOTA.begin(true);
   MDNS.addService("http", "tcp", 80);
-}
-
-void serviceUsage() {
-  if (cfg.usageUrl.isEmpty() || WiFi.status() != WL_CONNECTED) return;
-  uint32_t interval = static_cast<uint32_t>(cfg.refreshMin) * 60000UL;
-  if (usageState.lastAttemptMs && !usageState.lastOk && interval > FAILED_FETCH_RETRY_MS) interval = FAILED_FETCH_RETRY_MS;
-  if (!fetchRequested && usageState.lastAttemptMs && millis() - usageState.lastAttemptMs < interval) return;
-  usageState.waitingForTime = settings::needsValidTime(cfg) && time(nullptr) < usage::VALID_EPOCH;
-  if (usageState.waitingForTime) return;
-  fetchRequested = false;
-  bool ok = usage::fetch(cfg, usageState, settings::showsHourly(cfg));
-  Serial.printf("usage fetch: %s %s\n", ok ? "ok" : "failed", usageState.lastError.c_str());
 }
 
 }  // namespace
@@ -107,7 +86,7 @@ void setup() {
 
   applySettings();
   setupOta(hostname);
-  hooks = AppHooks{&cfg, &usageState, applySettings, requestFetch};
+  hooks = AppHooks{&cfg, applySettings};
   web::beginAdmin(hooks);
 
   char ip[40];
@@ -120,12 +99,9 @@ void setup() {
 void loop() {
   ArduinoOTA.handle();
   web::handle();
-  serviceUsage();
   if (millis() - lastUiMs >= 100) {
     lastUiMs = millis();
-    ui::setLayout(layoutCycle.active(cfg, millis()));
-    ui::draw(time(nullptr) > usage::VALID_EPOCH, WiFi.status() == WL_CONNECTED, settings::tokenWarning(cfg), usageState,
-             !cfg.usageUrl.isEmpty());
+    ui::draw(time(nullptr) > VALID_TIME_EPOCH, WiFi.status() == WL_CONNECTED);
   }
   delay(5);
 }
