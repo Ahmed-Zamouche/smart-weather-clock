@@ -3,10 +3,12 @@
 #include <DNSServer.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
+#include <LittleFS.h>
 #include <Updater.h>
 #include <WiFiUdp.h>
 
 #include "board.h"
+#include "media.h"
 #include "ui.h"
 #include "web_pages.h"
 
@@ -17,7 +19,6 @@ const char *ADMIN_USER = "admin";
 const char *REALM = "SmartClock";
 constexpr uint8_t MAX_AUTH_FAILURES = 10;
 constexpr uint32_t LOCKOUT_MS = 60000;
-const char *const RELAY_STATUS_NAMES[] = {"unknown", "ok", "stale", "error"};
 
 ESP8266WebServer server(80);
 AppHooks *app = nullptr;
@@ -77,8 +78,8 @@ bool authed() {
 
 void handleRoot() {
   if (!authed()) return;
-  const DeviceStatus dev{WiFi.SSID(), WiFi.RSSI(), WiFi.localIP().toString(), time(nullptr), ESP.getFreeHeap(), millis()};
-  sendPage(200, adminLang(), [&](Html &out) { adminPage(out, *app->settings, *app->usage, dev, csrf); });
+  const DeviceStatus dev{WiFi.SSID(), WiFi.RSSI(), WiFi.localIP().toString(), time(nullptr), ESP.getFreeHeap()};
+  sendPage(200, adminLang(), [&](Html &out) { adminPage(out, *app->settings, dev, csrf); });
 }
 
 void handleSave() {
@@ -91,41 +92,44 @@ void handleSave() {
   auto fail = [&](Txt id) { err += FPSTR(text(lang, id)); };
   if (!langOk) fail(Txt::ErrLang);
 
-  String url = server.arg(F("usage_url"));
-  url.trim();
-  if (url.length() && !url.startsWith(F("http://")) && !url.startsWith(F("https://"))) fail(Txt::ErrUrl);
-  next.usageUrl = url;
-
-  String token = server.arg(F("usage_token"));
-  token.trim();
-  if (server.arg(F("clear_token")) == "1") next.usageToken = "";
-  else if (token.length()) next.usageToken = token;
-
-  String fp = server.arg(F("tls_fp"));
-  fp.trim();
-  if (!settings::validFingerprint(fp)) fail(Txt::ErrFingerprint);
-  next.tlsFingerprint = fp;
-
-  if (!settings::parseTlsMode(server.arg(F("tls_mode")).c_str(), next.tlsMode)) fail(Txt::ErrTlsMode);
-  else if (next.tlsMode == TlsMode::Fingerprint && fp.isEmpty()) fail(Txt::ErrNeedFingerprint);
-
   String tz = server.arg(F("tz"));
   tz.trim();
   if (!settings::validTz(tz)) fail(Txt::ErrTz);
   next.tz = tz;
 
   long bright = server.arg(F("brightness")).toInt();
-  long refresh = server.arg(F("refresh_min")).toInt();
   if (bright < 0 || bright > 100) fail(Txt::ErrBrightness);
-  if (refresh < 1 || refresh > 1440) fail(Txt::ErrRefresh);
   next.brightness = static_cast<uint8_t>(constrain(bright, 0L, 100L));
-  next.refreshMin = static_cast<uint16_t>(constrain(refresh, 1L, 1440L));
 
-  if (!settings::parseLayout(server.arg(F("layout")).c_str(), next.layout)) fail(Txt::ErrLayout);
-  if (!settings::parseLayoutMode(server.arg(F("layout_mode")).c_str(), next.layoutMode)) fail(Txt::ErrLayoutMode);
-  long cycle = server.arg(F("cycle_sec")).toInt();
-  if (!settings::validCycleSec(cycle)) fail(Txt::ErrCycle);
-  else next.cycleSec = static_cast<uint16_t>(cycle);
+  next.weatherEnabled = server.arg(F("weather_enabled")) != F("0");
+  String wCity = server.arg(F("weather_city"));
+  wCity.trim();
+  if (wCity.length() > 24) wCity = wCity.substring(0, 24);
+  next.weatherCity = wCity;
+  if (server.hasArg(F("weather_lat")) && server.hasArg(F("weather_lon"))) {
+    const String latStr = server.arg(F("weather_lat"));
+    const String lonStr = server.arg(F("weather_lon"));
+    char *latEnd = nullptr;
+    char *lonEnd = nullptr;
+    const float lat = strtof(latStr.c_str(), &latEnd);
+    const float lon = strtof(lonStr.c_str(), &lonEnd);
+    if (latEnd == latStr.c_str() || lonEnd == lonStr.c_str() || lat < -90.0f || lat > 90.0f || lon < -180.0f ||
+        lon > 180.0f) {
+      fail(Txt::ErrCoords);
+    } else {
+      next.weatherLat = lat;
+      next.weatherLon = lon;
+    }
+  }
+  next.weatherFahrenheit = server.arg(F("weather_unit")) == F("f");
+  if (server.hasArg(F("clock_sec"))) {
+    long csec = server.arg(F("clock_sec")).toInt();
+    next.clockSec = static_cast<uint16_t>(constrain(csec, 3L, 3600L));
+  }
+  if (server.hasArg(F("slide_sec"))) {
+    long ssec = server.arg(F("slide_sec")).toInt();
+    next.slideSec = static_cast<uint16_t>(constrain(ssec, 0L, 3600L));
+  }
 
   String pass = server.arg(F("admin_pass"));
   bool passChanged = false;
@@ -147,7 +151,6 @@ void handleSave() {
     ESP.restart();
   }
   app->applySettings();
-  app->requestFetch();
   sendRedirect(F("/"));
 }
 
@@ -236,9 +239,51 @@ void handleUpdateDone() {
   ESP.restart();
 }
 
+File mediaUploadFile;
+bool mediaUploadOk = false;
+
+void handleMediaUpload() {
+  HTTPUpload &up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    mediaUploadOk = server.authenticate(ADMIN_USER, app->settings->adminPass.c_str()) && csrfOk();
+    if (!mediaUploadOk) return;
+    media::reset();
+    String path = String(media::DIR_PATH) + "/" + media::sanitizeName(up.filename);
+    mediaUploadFile = LittleFS.open(path, "w");
+    if (!mediaUploadFile) mediaUploadOk = false;
+  } else if (!mediaUploadOk) {
+    return;
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (mediaUploadFile.write(up.buf, up.currentSize) != up.currentSize) {
+      mediaUploadOk = false;
+      mediaUploadFile.close();
+    }
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (mediaUploadFile) mediaUploadFile.close();
+    media::rescan();
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    if (mediaUploadFile) mediaUploadFile.close();
+    mediaUploadOk = false;
+    media::rescan();
+  }
+  yield();
+}
+
+void handleMediaUploadDone() {
+  if (!authed()) return;
+  if (!mediaUploadOk) return sendMessage(500, adminLang(), Txt::ErrFlash, true, true);
+  sendRedirect(F("/"));
+}
+
+void handleMediaDelete() {
+  if (!authed()) return;
+  if (!csrfOk()) return sendMessage(403, adminLang(), Txt::BadToken);
+  media::remove(server.arg(F("name")));
+  sendRedirect(F("/"));
+}
+
 void handleStatusJson() {
   if (!authed()) return;
-  const UsageState &u = *app->usage;
   String j = F("{\"version\":\"" FW_VERSION "\",\"ip\":\"");
   j += WiFi.localIP().toString();
   j += F("\",\"rssi\":");
@@ -247,44 +292,16 @@ void handleStatusJson() {
   j += ESP.getFreeHeap();
   j += F(",\"time\":");
   j += static_cast<long>(time(nullptr));
-  j += F(",\"usage_ok\":");
-  j += u.lastOk ? F("true") : F("false");
-  j += F(",\"relay_status\":\"");
-  j += RELAY_STATUS_NAMES[static_cast<uint8_t>(u.relayStatus)];
-  j += F("\",\"layout\":\"");
-  j += settings::layoutName(app->settings->layout);
-  j += F("\",\"layout_mode\":\"");
-  j += settings::layoutModeName(app->settings->layoutMode);
-  j += F("\",\"cycle_sec\":");
-  j += app->settings->cycleSec;
   j += F(",\"lang\":\"");
   j += settings::langName(app->settings->lang);
-  j += F("\",\"usage_age_s\":");
-  j += u.haveData ? String((millis() - u.lastSuccessMs) / 1000) : String(F("null"));
-  j += F(",\"waiting_for_time\":");
-  j += u.waitingForTime ? F("true") : F("false");
-  j += F(",\"tls_mode\":\"");
-  j += settings::tlsModeName(app->settings->tlsMode);
-  j += F("\",\"tls\":{\"heap_before\":");
-  j += u.tls.heapBefore;
-  j += F(",\"max_block_before\":");
-  j += u.tls.maxBlockBefore;
-  j += F(",\"heap_connected\":");
-  j += u.tls.heapConnected;
-  j += F(",\"heap_after\":");
-  j += u.tls.heapAfter;
-  j += F(",\"mfln\":");
-  j += u.tls.mfln < 0 ? String(F("null")) : String(u.tls.mfln ? F("true") : F("false"));
-  j += F(",\"ssl_error\":");
-  j += u.tls.sslError;
-  j += F("}}");
+  j += F("\"}");
   server.sendHeader(F("Cache-Control"), F("no-store"));
   server.send(200, F("application/json"), j);
 }
 
 Settings *portalCfg = nullptr;
 const String *portalAp = nullptr;
-Lang portalSavedLang = Lang::Ko;
+Lang portalSavedLang = Lang::En;
 
 void sendPortal(PGM_P message) {
   const NetworkList nets{WiFi.scanComplete(), [](int i) { return WiFi.SSID(i); }, [](int i) { return WiFi.RSSI(i); }};
@@ -371,6 +388,8 @@ void beginAdmin(AppHooks &hooks) {
   server.on(F("/factory-reset"), HTTP_POST, handleFactoryReset);
   server.on(F("/update"), HTTP_GET, handleUpdatePage);
   server.on(F("/update"), HTTP_POST, handleUpdateDone, handleUpdateUpload);
+  server.on(F("/media/upload"), HTTP_POST, handleMediaUploadDone, handleMediaUpload);
+  server.on(F("/media/delete"), HTTP_POST, handleMediaDelete);
   server.on(F("/api/status"), HTTP_GET, handleStatusJson);
   server.onNotFound([] { server.send(404, F("text/plain"), F("Not found")); });
   server.begin();

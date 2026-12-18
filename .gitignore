@@ -11,3 +11,4 @@ credentials.json
 clock_token
 *.env
 .DS_Store
+images/

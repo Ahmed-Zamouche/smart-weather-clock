@@ -2,7 +2,7 @@
 #include "i18n.h"
 #include "lcd.h"
 #include "settings.h"
-#include "usage.h"
+#include "weather.h"
 
 namespace ui {
 
@@ -12,11 +12,8 @@ void showMessage(Msg title, const char *line1 = "");
 void showMessage(Msg title, Msg line1);
 void showSetup(const char *apName, const char *apPass, const char *adminPass);
 void invalidate();
-// Selects the screen design; the next draw() repaints the whole screen only when it changed.
-void setLayout(Layout layout);
 // Selects the screen language; the next draw() repaints the whole screen only when it changed.
 void setLang(Lang lang);
-// Redraws only the parts of the clock screen whose content changed since the last call.
-void draw(bool timeValid, bool wifiUp, TokenWarning warning, const UsageState &state, bool configured);
+void draw(bool timeValid, bool wifiUp, const WeatherData &wx, bool fahrenheit, const char *city);
 
 }  // namespace ui

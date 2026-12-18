@@ -2,13 +2,10 @@
 #include <Arduino.h>
 
 #include "settings.h"
-#include "usage.h"
 
 struct AppHooks {
   Settings *settings;
-  UsageState *usage;
   void (*applySettings)();
-  void (*requestFetch)();
 };
 
 namespace web {

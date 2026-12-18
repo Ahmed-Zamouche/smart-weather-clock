@@ -430,3 +430,23 @@ void Lcd::drawBar(int16_t x, int16_t y, int16_t w, int16_t h, int16_t fillW, uin
   }
   endWrite();
 }
+
+void Lcd::startImage(int16_t x, int16_t y, int16_t w, int16_t h) {
+  setWindow(x, y, w, h);
+  startWrite();
+  digitalWrite(p_.dc, LOW);
+  writeByte(0x2C);
+  digitalWrite(p_.dc, HIGH);
+}
+
+void Lcd::pushPixels(const uint8_t *rgb565be, size_t nBytes) { writeBytes(rgb565be, nBytes); }
+
+void Lcd::endImage() { endWrite(); }
+
+void Lcd::fillCircle(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
+  if (r <= 0) return;
+  for (int16_t dy = -r; dy <= r; dy++) {
+    int16_t dx = static_cast<int16_t>(sqrtf(static_cast<float>(r * r - dy * dy)) + 0.5f);
+    fillRect(cx - dx, cy + dy, dx * 2 + 1, 1, color);
+  }
+}

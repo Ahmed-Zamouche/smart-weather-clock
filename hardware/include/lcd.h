@@ -38,6 +38,7 @@ class Lcd {
   void begin(const LcdPins &pins);
   void setBrightness(uint8_t percent);
   void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color);
+  void fillCircle(int16_t cx, int16_t cy, int16_t r, uint16_t color);
   void fillScreen(uint16_t color) { fillRect(0, 0, W, H, color); }
   int16_t textWidth(const Font &font, const char *utf8);
   static int16_t lineHeight(const Font &font) { return font.ascent + font.descent; }
@@ -48,6 +49,10 @@ class Lcd {
   void drawRing(float cx, float cy, float rMid, float halfW, const ArcSpan *spans, uint8_t n, uint16_t bg);
   // Draws a round-ended w x h track with its first fillW pixels in fill, repainting the whole box.
   void drawBar(int16_t x, int16_t y, int16_t w, int16_t h, int16_t fillW, uint16_t fill, uint16_t track, uint16_t bg);
+  // Streams big-endian RGB565 pixels into a w x h window.
+  void startImage(int16_t x, int16_t y, int16_t w, int16_t h);
+  void pushPixels(const uint8_t *rgb565be, size_t nBytes);
+  void endImage();
 
  private:
   LcdPins p_{};

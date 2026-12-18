@@ -33,27 +33,20 @@ bool validTz(const String &tz) {
   return true;
 }
 
-bool validFingerprint(const String &fp) {
-  if (fp.length() == 0) return true;
-  int hex = 0;
-  for (char c : fp) {
-    if (isxdigit(static_cast<unsigned char>(c))) hex++;
-    else if (c != ':' && c != ' ') return false;
-  }
-  return hex == 40;
-}
-
 bool begin(Settings &s) {
   bool ok = mount();
+  bool changed = false;
   if (ok) {
     File f = LittleFS.open(PATH, "r");
     if (f) {
       JsonDocument doc;
-      if (!deserializeJson(doc, f)) fromJson(doc.as<JsonVariantConst>(), s);
+      if (!deserializeJson(doc, f)) {
+        fromJson(doc.as<JsonVariantConst>(), s);
+        changed = doc["usage_url"].is<const char *>() || doc["usage_token"].is<const char *>();
+      }
       f.close();
     }
   }
-  bool changed = false;
   if (s.adminPass.length() < MIN_ADMIN_PASS) {
     s.adminPass = randomPassword(10);
     changed = true;
@@ -64,7 +57,10 @@ bool begin(Settings &s) {
   }
   if (!validTz(s.tz)) s.tz = "KST-9";
   if (s.brightness > 100) s.brightness = 100;
-  if (s.refreshMin < 1 || s.refreshMin > 1440) s.refreshMin = 10;
+  if (!(s.weatherLat >= -90.0f && s.weatherLat <= 90.0f)) s.weatherLat = 59.3293f;
+  if (!(s.weatherLon >= -180.0f && s.weatherLon <= 180.0f)) s.weatherLon = 18.0686f;
+  if (s.clockSec < 3 || s.clockSec > 3600) s.clockSec = 15;
+  if (s.slideSec > 3600) s.slideSec = 10;
   if (changed && ok) save(s);
   return ok;
 }
